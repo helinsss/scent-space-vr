@@ -5,8 +5,10 @@ import { ZONES, ZONE_Z, MODEL_BOUNDS, AVATAR_EYE_Y, zoneIndexAt } from './zones.
 // Çizimler modelin ortografik görüntüsünden üretilir; üzerindeki kırmızı nokta kullanıcının yerini gösterir.
 // VR'da panellerin her biri kullanıcının önünde, yan tarafta asılı durur. Masaüstünde ekranın köşesinde küçük görünür.
 
-const PAPER = 0xf1eee6;
-const INK = '#1b1f27';
+const PANEL = 0x0b0f16;           // cam panelin koyu zemini
+const PANEL_CSS = '#0b0f16';
+const INK = '#e9eef6';            // çizgi ve yazı rengi (açık)
+const PANEL_OPACITY = 0.55;
 const ROSE = 0xe11d48;
 
 const B = MODEL_BOUNDS;
@@ -14,32 +16,24 @@ const Y_SPAN = B.maxY + 0.01;          // gösterilen yükseklik: -0.01 ... 0.12
 const Y_MID = (B.maxY - 0.01) / 2;     // 0.055
 const Y_TOP = B.maxY;
 
-const PAD = 0.008;
-const TITLE_H = 0.026;
+const PAD = 0.006;
+const TITLE_H = 0.024;
+const GAP = 0.012;
 
 const VIEWS = {
-  plan:  { key: 'plan',  title: 'PLAN',              ww: 2 * B.halfX, wh: 2 * B.halfZ, px: [520, 1000],  boardW: 0.150 },
-  long:  { key: 'long',  title: 'BOYUNA KESİT A–A',  ww: 2 * B.halfZ, wh: Y_SPAN,     px: [1250, 325],  boardW: 0.420 },
-  cross: { key: 'cross', title: 'ENİNE KESİT B–B',   ww: 2 * B.halfX, wh: Y_SPAN,     px: [640, 320],   boardW: 0.200 }
+  plan:  { key: 'plan',  title: 'PLAN',              ww: 2 * B.halfX, wh: 2 * B.halfZ, px: [520, 1000],  boardW: 0.100 },
+  long:  { key: 'long',  title: 'KESİT A–A',  ww: 2 * B.halfZ, wh: Y_SPAN,     px: [1250, 325],  boardW: 0.280 },
+  cross: { key: 'cross', title: 'KESİT B–B',   ww: 2 * B.halfX, wh: Y_SPAN,     px: [640, 320],   boardW: 0.130 }
 };
 
-// Yerleşimler (panel merkezi). VR: rig koordinatı, metre. Masaüstü: kamera koordinatı, panel 0.2 ölçekte.
-const VR_HEAD = new THREE.Vector3(0, 1.55, 0);
+// Yerleşim: üç panel tek bir düzgün blok olur (solda plan, sağda üstte boyuna kesit, altında enine kesit).
+// anchor = bloğun merkezi. VR: rig içinde, kullanıcının 0.5 m önünde. Masaüstü: kameranın önünde, ekranın sol kenarında.
 const LAYOUT = {
-  vr: {
-    scale: 1,
-    plan:  [-0.30, 1.20, -0.42],
-    long:  [0.34, 1.33, -0.50],
-    cross: [0.23, 1.12, -0.46]
-  },
-  desktop: {
-    scale: 0.24,
-    plan:  [-0.100, 0.000, -0.12],
-    long:  [0.072, 0.030, -0.12],
-    cross: [0.096, -0.014, -0.12]
-  }
+  vr:      { scale: 1,   anchor: [0, 1.40, -0.50] },
+  desktop: { scale: 0.2, anchor: [-0.0874, 0.0, -0.12] }
 };
 
+const MARK_K = 0.68;   // işaretçi boyutu (panel küçüldüğü için)
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 function makeCanvas(w, h) {
@@ -67,7 +61,11 @@ export class DrawingBoards {
     this.boards = {};
     this.targets = {};
     this.built = false;
-    this.visible = true;
+    this.userVisible = true;   // Plan/Kesit düğmesi
+    this.autoHidden = false;   // kamera açılınca / yürüme başlayınca true
+    this._fade = 1;
+    this._lastT = null;
+    this._mats = [];
     this.mode = 'desktop';
 
     this._p = new THREE.Vector3();
@@ -87,15 +85,14 @@ export class DrawingBoards {
     this._renderCross(0);
     this.built = true;
     this.setMode(this.mode === 'vr');
-    this.holder.visible = this.visible;
+    this._collectMaterials();
   }
 
   // ---------------------------------------------------------------- çizim sahnesi
 
   _buildDrawScene(model) {
     this.drawScene = new THREE.Scene();
-    this._crossFog = new THREE.Fog(PAPER, 1.02, 1.55);
-    this.drawScene.background = new THREE.Color(PAPER);
+    this._crossFog = new THREE.Fog(PANEL, 1.02, 1.55);
 
     const materials = new Map();
     model.traverse((obj) => {
@@ -147,8 +144,15 @@ export class DrawingBoards {
     r.clippingPlanes = clip ? [clip] : [];
     this.drawScene.fog = fog || null;
 
+    const prevColor = r.getClearColor(new THREE.Color());
+    const prevAlpha = r.getClearAlpha();
+    r.setClearColor(0x000000, 0);   // şeffaf arka plan
+
     r.setRenderTarget(this.targets[key]);
+    r.clear();
     r.render(this.drawScene, this.cams[key]);
+
+    r.setClearColor(prevColor, prevAlpha);
 
     r.setRenderTarget(prevTarget);
     r.clippingPlanes = prevClip;
@@ -183,17 +187,18 @@ export class DrawingBoards {
     const root = new THREE.Group();
     root.name = `board-${view.key}`;
 
+    // İnce açık kenarlık + yarı şeffaf koyu zemin (cam görünümü)
     const frame = new THREE.Mesh(
-      new THREE.PlaneGeometry(boardW + 0.004, boardH + 0.004),
-      new THREE.MeshBasicMaterial({ color: 0x20242c })
+      new THREE.PlaneGeometry(boardW + 0.002, boardH + 0.002),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 })
     );
-    frame.position.z = -0.001;
+    frame.position.z = -0.0004;
     frame.renderOrder = 1;
     root.add(frame);
 
     const paper = new THREE.Mesh(
       new THREE.PlaneGeometry(boardW, boardH),
-      new THREE.MeshBasicMaterial({ color: PAPER })
+      new THREE.MeshBasicMaterial({ color: PANEL, transparent: true, opacity: PANEL_OPACITY })
     );
     paper.renderOrder = 2;
     root.add(paper);
@@ -203,7 +208,7 @@ export class DrawingBoards {
     const titleTex = canvasTexture(titleCanvas);
     const title = new THREE.Mesh(
       new THREE.PlaneGeometry(boardW, TITLE_H),
-      new THREE.MeshBasicMaterial({ map: titleTex, toneMapped: false })
+      new THREE.MeshBasicMaterial({ map: titleTex, transparent: true, toneMapped: false })
     );
     title.position.set(0, boardH / 2 - TITLE_H / 2, 0.0006);
     title.renderOrder = 3;
@@ -212,7 +217,7 @@ export class DrawingBoards {
     // Çizim (render target)
     const drawing = new THREE.Mesh(
       new THREE.PlaneGeometry(drawW, drawH),
-      new THREE.MeshBasicMaterial({ map: this.targets[view.key].texture, toneMapped: false })
+      new THREE.MeshBasicMaterial({ map: this.targets[view.key].texture, transparent: true, toneMapped: false })
     );
     drawing.position.set(0, drawY, 0.0006);
     drawing.renderOrder = 3;
@@ -240,6 +245,8 @@ export class DrawingBoards {
     const dotMat = new THREE.MeshBasicMaterial({ color: ROSE, depthTest: false });
     const ring = new THREE.Mesh(new THREE.CircleGeometry(0.0078, 24), ringMat);
     const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0056, 24), dotMat);
+    ring.scale.setScalar(MARK_K);
+    dot.scale.setScalar(MARK_K);
     ring.renderOrder = 20;
     dot.renderOrder = 21;
     marks.add(ring, dot);
@@ -252,6 +259,7 @@ export class DrawingBoards {
       shape.lineTo(0.0075, 0.004);
       shape.closePath();
       arrow = new THREE.Mesh(new THREE.ShapeGeometry(shape), dotMat);
+      arrow.scale.setScalar(MARK_K);
       arrow.renderOrder = 21;
       marks.add(arrow);
     }
@@ -291,8 +299,7 @@ export class DrawingBoards {
     const g = c.getContext('2d');
     const { width: W, height: H } = c;
 
-    g.fillStyle = '#f1eee6';
-    g.fillRect(0, 0, W, H);
+    g.clearRect(0, 0, W, H);
     g.fillStyle = INK;
     g.textBaseline = 'middle';
     g.font = `bold ${Math.round(H * 0.50)}px system-ui, sans-serif`;
@@ -301,7 +308,7 @@ export class DrawingBoards {
 
     g.textAlign = 'right';
     g.font = `${Math.round(H * 0.40)}px system-ui, sans-serif`;
-    g.fillStyle = '#4b5563';
+    g.fillStyle = '#9aa6b8';
     g.fillText(sub, W - 26, H / 2 + 2);
 
     if (dotColor) {
@@ -335,7 +342,7 @@ export class DrawingBoards {
       g.font = `bold ${fs}px system-ui, sans-serif`;
       g.lineJoin = 'round';
       g.lineWidth = 7;
-      g.strokeStyle = '#f1eee6';
+      g.strokeStyle = PANEL_CSS;
       g.strokeText(text, x, y);
       g.fillStyle = INK;
       g.fillText(text, x, y);
@@ -344,7 +351,7 @@ export class DrawingBoards {
     // Bölge sınırları
     g.setLineDash([10, 8]);
     g.lineWidth = 2;
-    g.strokeStyle = 'rgba(27,31,39,0.45)';
+    g.strokeStyle = 'rgba(233,238,246,0.40)';
     if (view.key !== 'cross') {
       [ZONE_Z.mentholMin, ZONE_Z.citrusMin, ZONE_Z.chakraMin].forEach((zb) => {
         const [px, py] = toPx(0, 0, zb);
@@ -394,7 +401,7 @@ export class DrawingBoards {
     const bx = W - barPx - 16;
     const by = H - (view.key === 'plan' ? 26 : 12);
     for (let i = 0; i < 5; i++) {
-      g.fillStyle = i % 2 === 0 ? INK : '#f1eee6';
+      g.fillStyle = i % 2 === 0 ? INK : PANEL_CSS;
       g.fillRect(bx + (barPx / 5) * i, by, barPx / 5, 7);
     }
     g.strokeStyle = INK;
@@ -415,43 +422,79 @@ export class DrawingBoards {
     const parent = isVR ? this.playerRig : this.camera;
     parent.add(this.holder);
     this.holder.scale.setScalar(layout.scale);
+    this.holder.position.set(...layout.anchor);
+    this.holder.rotation.set(0, 0, 0);
 
     // Masaüstünde paneller kaburgaların önünde, her zaman en üstte çizilir; VR'da normal derinlik kullanılır.
-    let order = 0;
     this.holder.traverse((obj) => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      mats.forEach((m) => { m.depthTest = isVR; m.depthWrite = isVR; });
-      if (!obj.userData.baseOrder) obj.userData.baseOrder = obj.renderOrder || 0;
+      mats.forEach((m) => { m.depthTest = isVR; m.depthWrite = false; });
+      if (obj.userData.baseOrder === undefined) obj.userData.baseOrder = obj.renderOrder || 0;
       obj.renderOrder = isVR ? obj.userData.baseOrder : 100 + obj.userData.baseOrder;
-      order++;
     });
 
-    Object.entries(this.boards).forEach(([key, board]) => {
-      const pos = layout[key].map((v) => v / layout.scale);
-      board.root.position.set(pos[0], pos[1], pos[2]);
-      if (isVR) {
-        const p = board.root.position;
-        board.root.rotation.set(0, Math.atan2(VR_HEAD.x - p.x, VR_HEAD.z - p.z), 0);
-      } else {
-        board.root.rotation.set(0, 0, 0);
-      }
-    });
+    // Düzgün blok: solda plan, sağda üstte boyuna kesit, onun altında enine kesit (hepsi aynı düzlemde)
+    const { plan, long, cross } = this.boards;
+    const rightW = Math.max(long.boardW, cross.boardW);
+    const clusterW = plan.boardW + GAP + rightW;
+    const clusterH = Math.max(plan.boardH, long.boardH + GAP + cross.boardH);
+    const top = clusterH / 2;
+    const left = -clusterW / 2;
+    const rx = left + plan.boardW + GAP;
+
+    plan.root.position.set(left + plan.boardW / 2, top - plan.boardH / 2, 0);
+    long.root.position.set(rx + long.boardW / 2, top - long.boardH / 2, 0);
+    cross.root.position.set(rx + cross.boardW / 2, top - long.boardH - GAP - cross.boardH / 2, 0);
+    Object.values(this.boards).forEach((b) => b.root.rotation.set(0, 0, 0));
   }
 
-  setVisible(visible) {
-    this.visible = visible;
-    this.holder.visible = visible;
+  // --- görünürlük: kullanıcı düğmesi + otomatik gizleme (kamera açılınca / yürüme başlayınca)
+  get isShown() {
+    return this.userVisible && !this.autoHidden;
+  }
+
+  setAutoHidden(hidden) {
+    this.autoHidden = hidden;
   }
 
   toggle() {
-    this.setVisible(!this.visible);
-    return this.visible;
+    if (this.isShown) {
+      this.userVisible = false;
+    } else {
+      this.userVisible = true;
+      this.autoHidden = false;
+    }
+    return this.isShown;
+  }
+
+  _collectMaterials() {
+    this._mats = [];
+    this.holder.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const m = obj.material;
+      m.transparent = true;
+      this._mats.push({ m, base: m.opacity });
+    });
+  }
+
+  _applyFade(dt) {
+    const target = this.isShown ? 1 : 0;
+    if (this._fade === target) return;
+    const step = dt * 3.5;
+    this._fade = target > this._fade ? Math.min(target, this._fade + step) : Math.max(target, this._fade - step);
+    this._mats.forEach(({ m, base }) => { m.opacity = base * this._fade; });
+    this.holder.visible = this._fade > 0.001;
   }
 
   // Her karede çağır: işaretçileri günceller, enine kesiti kullanıcının bulunduğu yere göre yeniler.
   update(timeSeconds) {
-    if (!this.built || !this.visible) return;
+    if (!this.built) return;
+
+    const dt = this._lastT === null ? 0.016 : Math.min(Math.max(timeSeconds - this._lastT, 0), 0.1);
+    this._lastT = timeSeconds;
+    this._applyFade(dt);
+    if (!this.holder.visible) return;
 
     this.camera.getWorldPosition(this._p);
     this.camera.getWorldDirection(this._d);
@@ -478,7 +521,7 @@ export class DrawingBoards {
     const zone = zoneIndexAt(z);
     if (zone !== this._lastZone) {
       this._lastZone = zone;
-      this._drawTitle(this.boards.cross, `Bölge: ${ZONES[zone].name}`, ZONES[zone].color);
+      this._drawTitle(this.boards.cross, ZONES[zone].name, ZONES[zone].color);
     }
 
     if (Math.abs(z - this._crossZ) > 0.0015 && Math.abs(timeSeconds - this._crossTime) > 0.08) {

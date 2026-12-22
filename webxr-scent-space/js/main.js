@@ -65,6 +65,7 @@ const xrManager = new XRManager(renderer, (active) => {
   orbitControls.enabled = !active;
   vrStatusDot.visible = active;
   drawings.setMode(active);
+  drawings.setAutoHidden(false);   // VR'a girerken / çıkarken paneller yeniden görünür
   document.getElementById('dbg-xr').textContent = active ? 'Quest 3 VR Aktif' : 'Masaüstü Modu';
 
   if (active) {
@@ -150,6 +151,7 @@ document.getElementById('btn-start-cam').addEventListener('click', async () => {
     document.getElementById('btn-start-cam').disabled = true;
     document.getElementById('btn-stop-cam').disabled = false;
     document.getElementById('dbg-hand').textContent = 'Webcam Aktif';
+    drawings.setAutoHidden(true);   // kamera açılınca plan/kesit panelleri kaybolur
   } catch {
     showToast('Kamera erişimi reddedildi veya webcam bulunamadı.');
   }
@@ -160,6 +162,7 @@ document.getElementById('btn-stop-cam').addEventListener('click', () => {
   document.getElementById('btn-start-cam').disabled = false;
   document.getElementById('btn-stop-cam').disabled = true;
   document.getElementById('dbg-hand').textContent = 'Durduruldu';
+  drawings.setAutoHidden(false);
 });
 
 document.getElementById('btn-sound').addEventListener('click', (e) => {
@@ -168,13 +171,13 @@ document.getElementById('btn-sound').addEventListener('click', (e) => {
   e.target.textContent = on ? 'Ses: Açık' : 'Ses: Kapalı';
 });
 
-document.getElementById('btn-drawings').addEventListener('click', (e) => {
-  const on = drawings.toggle();
-  e.target.textContent = on ? 'Plan/Kesit: Açık' : 'Plan/Kesit: Kapalı';
-});
+const drawingsButton = document.getElementById('btn-drawings');
+let drawingsLabelShown = true;
+drawingsButton.addEventListener('click', () => { drawings.toggle(); });
 
 document.getElementById('btn-reset-pos').addEventListener('click', () => {
   locomotion.reset(isVRMode);
+  drawings.setAutoHidden(false);
 });
 
 document.getElementById('btn-toggle-panel').addEventListener('click', (e) => {
@@ -257,7 +260,14 @@ renderer.setAnimationLoop((now) => {
 
   camera.getWorldPosition(_headPos);
   audio.update(_headPos.z);
+
+  // Yürüme başlayınca plan/kesit panelleri kendiliğinden kaybolur
+  if (gesture === GESTURE.WALK_FORWARD) drawings.setAutoHidden(true);
   drawings.update(now / 1000);
+  if (drawings.isShown !== drawingsLabelShown) {
+    drawingsLabelShown = drawings.isShown;
+    drawingsButton.textContent = drawingsLabelShown ? 'Plan/Kesit: Açık' : 'Plan/Kesit: Kapalı';
+  }
 
   if (!isVRMode) {
     orbitControls.target.set(
