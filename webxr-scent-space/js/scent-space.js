@@ -1,5 +1,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// Grasshopper/Rhino'dan gelen model (zaten 1:70 ölçekli, metre cinsinden).
+// Sırayla denenir: önce index.html'in yanı, sonra deponun ana klasörü.
+const SCENT_MODEL_CANDIDATES = [
+  new URL('../scent-space-v3.glb', import.meta.url).href,
+  new URL('../../scent-space-v3.glb', import.meta.url).href
+];
+
+// Model Z ekseni boyunca uzanır: +Z ucu Menthol, -Z ucu Pitta.
+const ZONE_Z = { mentholMin: 0.075, citrusMin: -0.045, chakraMin: -0.147 };
 
 export class ScentSpaceEnvironment {
   constructor(scene) {
@@ -15,11 +26,15 @@ export class ScentSpaceEnvironment {
     this.woodyEarthyShells = [];
     this.hybridThreshold = [];
     this.mintCitrusCanopy = [];
+    this.scaleFigures = [];
+
+    this.scentModel = null;
 
     this._buildLighting();
     this._buildTopography();
     this._buildScentZones();
     this._buildScaleReferences();
+    this._loadScentModel();
   }
 
   _buildLighting() {
@@ -138,7 +153,69 @@ export class ScentSpaceEnvironment {
       const figure = new THREE.Mesh(new THREE.CapsuleGeometry(0.0026, humanH - 0.0052, 4, 8), refMat);
       figure.position.set(x, humanH / 2, z);
       this.root.add(figure);
+      this.scaleFigures.push(figure);
     });
+  }
+
+  async _loadScentModel() {
+    const loader = new GLTFLoader();
+    let gltf = null;
+
+    for (const url of SCENT_MODEL_CANDIDATES) {
+      try {
+        gltf = await loader.loadAsync(url);
+        break;
+      } catch (err) {
+        console.warn('Model bulunamadı, sıradaki yol deneniyor:', url);
+      }
+    }
+
+    if (!gltf) {
+      console.warn('scent-space-v3.glb yüklenemedi; eski prosedürel sahne gösteriliyor.');
+      return;
+    }
+
+    this.scentModel = this._optimiseModel(gltf.scene);
+    this.root.add(this.scentModel);
+
+    // Eski prosedürel kokuları ve insan figürlerini gizle.
+    [...this.woodyEarthyShells, ...this.hybridThreshold, ...this.mintCitrusCanopy, ...this.scaleFigures]
+      .forEach((obj) => { obj.visible = false; });
+  }
+
+  // 609 ayrı parçayı malzeme başına tek parçada birleştirir (Quest 3 için ~22 çizim çağrısı).
+  _optimiseModel(source) {
+    source.updateMatrixWorld(true);
+
+    const groups = new Map();
+    source.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const geo = obj.geometry.clone();
+      geo.applyMatrix4(obj.matrixWorld);
+      const key = obj.material.uuid;
+      if (!groups.has(key)) groups.set(key, { material: obj.material, geos: [] });
+      groups.get(key).geos.push(geo);
+    });
+
+    const result = new THREE.Group();
+    result.name = 'scent-space-model';
+
+    groups.forEach(({ material, geos }) => {
+      const mat = new THREE.MeshStandardMaterial({
+        color: material.color,
+        roughness: 0.6,
+        metalness: 0.0,
+        side: THREE.DoubleSide
+      });
+      const merged = mergeGeometries(geos, false);
+      if (merged) {
+        result.add(new THREE.Mesh(merged, mat));
+      } else {
+        geos.forEach((geo) => result.add(new THREE.Mesh(geo, mat)));
+      }
+    });
+
+    return result;
   }
 
   loadArchitecturalGLTF(url, applyOneToSeventyScale = true) {
@@ -197,6 +274,19 @@ export class ScentSpaceEnvironment {
         Math.sin(time * 0.9 + panel.userData.index) * 0.0025 * s.pleasantness;
       panel.rotation.y = s.sharpness * 1.25 + time * 0.15;
     });
+
+    if (this.scentModel) {
+      if (playerPos.z > ZONE_Z.mentholMin) {
+        return 'Konum: Menthol Bölgesi — Ferah Nefes & Sivri Kristaller';
+      }
+      if (playerPos.z > ZONE_Z.citrusMin) {
+        return 'Konum: Lemon & Orange Bölgesi — Narenciye Açıklığı';
+      }
+      if (playerPos.z > ZONE_Z.chakraMin) {
+        return 'Konum: Chakra Oil Bölgesi — Orman Yürüyüşü & Dalgalı Zar';
+      }
+      return 'Konum: Pitta Bölgesi — Taze Ahşap Dokusu & Kabaran Zemin';
+    }
 
     if (playerPos.z > 0.045) {
       return 'Konum: Chakra Oil & Pitta Bölgesi — Orman Yürüyüşü & Taze Ahşap Dokusu';
