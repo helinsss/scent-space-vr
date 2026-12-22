@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scent Experiment Lab → 1:70 WebXR Space</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Üst Başlık ve Hızlı Kontroller -->
+  <header class="hud-top">
+    <div class="brand">
+      <span class="badge">1:70 SCALE · SCENT EXPERIMENT LAB (09.11.2026)</span>
+      <h1>SCENT → ASSOCIATION → SPACE</h1>
+      <p id="zone-indicator">Konum: Menthol Bölgesi — Temizlik & Ferah Nefes (Intensity 4/5)</p>
+    </div>
+
+    <div class="action-buttons">
+      <button id="btn-enter-vr" class="btn primary">Enter VR</button>
+      <button id="btn-start-cam" class="btn">Start Camera</button>
+      <button id="btn-stop-cam" class="btn" disabled>Stop Camera</button>
+      <button id="btn-reset-pos" class="btn">Reset Position</button>
+      <button id="btn-sound" class="btn">Ses: Açık</button>
+      <button id="btn-drawings" class="btn">Plan/Kesit: Açık</button>
+      <button id="btn-toggle-panel" class="btn">Paneli Gizle</button>
+    </div>
+  </header>
+
+  <!-- Webcam Önizleme ve Landmark Çizimi -->
+  <div id="webcam-wrapper" class="webcam-box hidden">
+    <video id="webcam-video" autoplay playsinline muted></video>
+    <canvas id="landmark-canvas"></canvas>
+  </div>
+
+  <!-- Alt Koku Çağrışımları & Parametrik Form Kontrol Paneli -->
+  <aside id="control-drawer" class="hud-drawer">
+    <div class="tabs">
+      <button class="tab active" data-tab="tab-scent">Deney Verileri (5 Eksen)</button>
+      <button class="tab" data-tab="tab-rules">Kural Matrisi & Atlas</button>
+      <button class="tab" data-tab="tab-debug">XR Debug</button>
+    </div>
+
+    <!-- Sekme 1: 5 Tekil Koku + İkili/Üçlü Karışım Profilleri -->
+    <div id="tab-scent" class="tab-content active">
+      <div class="timeline-row" style="flex-wrap: wrap;">
+        <span style="color: var(--accent); font-weight: 600;">Deney Kaydı:</span>
+        <button class="btn small preset-btn" data-preset="menthol">1. Menthol</button>
+        <button class="btn small preset-btn" data-preset="lemon">2. Lemon</button>
+        <button class="btn small preset-btn" data-preset="orange">3. Orange</button>
+        <button class="btn small preset-btn" data-preset="chakra">4. Chakra Oil</button>
+        <button class="btn small preset-btn" data-preset="pitta">5. Pitta</button>
+        <button class="btn small preset-btn" data-preset="mintySweet" style="border-color: var(--accent-2);">Karışım: Minty Sweet (3:4)</button>
+        <button class="btn small preset-btn" data-preset="freshGrounding" style="border-color: var(--accent);">Karışım: Fresh Grounding (5:3:2)</button>
+      </div>
+
+      <p id="association-note" style="font-size: 12px; color: var(--accent-2); margin-bottom: 8px;">
+        Çağrışım: Temizlik, nane şekeri, baş ağrısı ve tıkanıklığı açan ferah nefes (Leaves, stem distillation)
+      </p>
+
+      <div class="sliders-grid">
+        <label>
+          <span>Intensity (Katman Yüksekliği & Sıklık): <strong id="val-intensity">4.0 / 5</strong></span>
+          <input type="range" id="slider-intensity" min="0" max="5" step="0.1" value="4.0" />
+        </label>
+        <label>
+          <span>Pleasantness (Mekânsal Açılma / Sığınak): <strong id="val-pleasantness">3.0 / 5</strong></span>
+          <input type="range" id="slider-pleasantness" min="0" max="5" step="0.1" value="3.0" />
+        </label>
+        <label>
+          <span>Familiarity (Topografik İz & Tanıdıklık): <strong id="val-familiarity">5.0 / 5</strong></span>
+          <input type="range" id="slider-familiarity" min="0" max="5" step="0.1" value="5.0" />
+        </label>
+        <label>
+          <span>Freshness (Solid/Void Gözeneklilik): <strong id="val-freshness">4.0 / 5</strong></span>
+          <input type="range" id="slider-freshness" min="0" max="5" step="0.1" value="4.0" />
+        </label>
+        <label>
+          <span>Sharpness (Kesit Açısı & Kırılma): <strong id="val-sharpness">3.0 / 5</strong></span>
+          <input type="range" id="slider-sharpness" min="0" max="5" step="0.1" value="3.0" />
+        </label>
+      </div>
+    </div>
+
+    <!-- Sekme 2: Veri Şeffaflığı ve Kural Matrisi -->
+    <div id="tab-rules" class="tab-content">
+      <ul class="rule-list">
+        <li><strong>Deney Kaynağı (Lina, Helin, Zehra — 09.11.2026):</strong> Koku şeridi (scent strip) protokolü ile 5 tekil yağ (Menthol, Lemon, Orange, Chakra Oil, Pitta) ve 2 karışım değerlendirilmiştir.</li>
+        <li><strong>Veri Dürüstlüğü:</strong> Katılımcı EEG kaydı bulunmadığından sentetik sinyal üretilmemiştir; geometri doğrudan 0–5 algı puanlarına ve çağrışımlara dayanır.</li>
+        <li><strong>Geometrik Sistemler:</strong> Menthol/Citrus yüksek gözenekli ferah kanopi; Chakra Oil/Pitta yere oturan odunsu/topraksı strüktür.</li>
+        <li><strong>Koku Geçişleri (Minty Sweet & Fresh Grounding):</strong> İki veya üç koku geometrisinin üst üste bindiği eşiklerde yüzeyler kullanıcının konumuna göre melezleşir.</li>
+      </ul>
+    </div>
+
+    <!-- Sekme 3: Teknik XR ve El Takibi Durumu -->
+    <div id="tab-debug" class="tab-content">
+      <div class="debug-grid">
+        <div>XR Durumu: <strong id="dbg-xr">Masaüstü Modu</strong></div>
+        <div>Hand Tracking: <strong id="dbg-hand">Bekleniyor</strong></div>
+        <div>Aktif El: <strong id="dbg-active-hand">-</strong></div>
+        <div>Aktif Jest: <strong id="dbg-gesture">NONE</strong></div>
+        <div>İleri Hız: <strong id="dbg-speed">0.00 m/s</strong></div>
+        <div>Rotasyon Hızı: <strong id="dbg-rot">0.00 rad/s</strong></div>
+        <div>Ölçek Oranı: <strong>1:70 (Göz: 1.60m / 70)</strong></div>
+        <div>FPS: <strong id="dbg-fps">0</strong></div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="status-toast" class="toast hidden"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
