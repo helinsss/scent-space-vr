@@ -6,6 +6,8 @@ import { DesktopHandTracker } from './desktop-hands.js';
 import { GestureRecognizer, GESTURE } from './gestures.js';
 import { LocomotionController } from './locomotion.js';
 import { ScentSpaceEnvironment } from './scent-space.js';
+import { ScentAudio } from './audio.js';
+import { DrawingBoards } from './drawings.js';
 
 const container = document.getElementById('canvas-container');
 const scene = new THREE.Scene();
@@ -28,6 +30,17 @@ orbitControls.target.set(0, 0.02286, 0);
 
 const environment = new ScentSpaceEnvironment(scene);
 const locomotion = new LocomotionController(playerRig, camera);
+const audio = new ScentAudio();
+const drawings = new DrawingBoards({ renderer, camera, playerRig });
+const _headPos = new THREE.Vector3();
+
+// Model yüklendiğinde plan / kesit panellerini kur
+environment.ready.then(() => {
+  if (environment.scentModel) drawings.build(environment.scentModel);
+}).catch((err) => console.warn('Plan/kesit panelleri kurulamadı:', err));
+
+// Ses tarayıcıda ancak bir tıklamadan sonra başlayabilir
+window.addEventListener('pointerdown', () => audio.start(), { once: true });
 const gestureRecognizer = new GestureRecognizer();
 const xrHandTracker = new WebXRHandTracker(renderer, playerRig);
 const desktopHandTracker = new DesktopHandTracker(
@@ -51,6 +64,7 @@ const xrManager = new XRManager(renderer, (active) => {
   isVRMode = active;
   orbitControls.enabled = !active;
   vrStatusDot.visible = active;
+  drawings.setMode(active);
   document.getElementById('dbg-xr').textContent = active ? 'Quest 3 VR Aktif' : 'Masaüstü Modu';
 
   if (active) {
@@ -122,6 +136,7 @@ function showToast(msg) {
 }
 
 document.getElementById('btn-enter-vr').addEventListener('click', async () => {
+  audio.start();
   try {
     await xrManager.enterVR();
   } catch (err) {
@@ -145,6 +160,17 @@ document.getElementById('btn-stop-cam').addEventListener('click', () => {
   document.getElementById('btn-start-cam').disabled = false;
   document.getElementById('btn-stop-cam').disabled = true;
   document.getElementById('dbg-hand').textContent = 'Durduruldu';
+});
+
+document.getElementById('btn-sound').addEventListener('click', (e) => {
+  audio.start();
+  const on = audio.toggle();
+  e.target.textContent = on ? 'Ses: Açık' : 'Ses: Kapalı';
+});
+
+document.getElementById('btn-drawings').addEventListener('click', (e) => {
+  const on = drawings.toggle();
+  e.target.textContent = on ? 'Plan/Kesit: Açık' : 'Plan/Kesit: Kapalı';
 });
 
 document.getElementById('btn-reset-pos').addEventListener('click', () => {
@@ -229,6 +255,10 @@ renderer.setAnimationLoop((now) => {
   const currentZone = environment.update(now / 1000, scentState, playerRig.position);
   document.getElementById('zone-indicator').textContent = currentZone;
 
+  camera.getWorldPosition(_headPos);
+  audio.update(_headPos.z);
+  drawings.update(now / 1000);
+
   if (!isVRMode) {
     orbitControls.target.set(
       playerRig.position.x - Math.sin(playerRig.rotation.y) * 0.05,
@@ -240,3 +270,6 @@ renderer.setAnimationLoop((now) => {
 
   renderer.render(scene, camera);
 });
+
+// Test ve hata ayıklama için (tarayıcı konsolundan erişilebilir)
+window.scentDebug = { environment, drawings, audio, camera, playerRig, renderer, scene, THREE };
